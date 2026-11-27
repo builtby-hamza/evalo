@@ -1,10 +1,11 @@
 import { useId } from "react";
 
-export type BoardArrow = { startSquare: string; endSquare: string };
+export type BoardArrow = { startSquare: string; endSquare: string; scale?: number; rank?: number; color?: string; knight?: boolean; kind?: string };
 
-export function BoardArrows({ arrows, preview, orientation, color = "#378331", engine = false }: {
+export function BoardArrows({ arrows, preview, orientation, color = "#378331", engine = false, coach = false }: {
   color?: string;
   engine?: boolean;
+  coach?: boolean;
   arrows: BoardArrow[];
   preview: BoardArrow | null;
   orientation: "white" | "black";
@@ -22,20 +23,21 @@ export function BoardArrows({ arrows, preview, orientation, color = "#378331", e
     : arrows;
 
   return (
-    <svg data-engine-arrow={engine || undefined} className="board-arrows" viewBox="0 0 800 800" aria-hidden="true">
-      <defs><marker id={markerId} markerUnits="userSpaceOnUse" markerWidth="34" markerHeight="42" refX="0" refY="21" orient="auto" overflow="visible"><path d="M0 0 34 21 0 42Z" fill={color} /></marker></defs>
+    <svg data-coach-arrows={coach || undefined} data-engine-arrow={engine || undefined} className="board-arrows" viewBox="0 0 800 800" aria-hidden="true">
+      <defs>{visibleArrows.map((arrow, index) => { const scale = arrow.scale || 1; return <marker key={index} id={`${markerId}-${index}`} markerUnits="userSpaceOnUse" markerWidth={34 * scale} markerHeight={42 * scale} refX="0" refY={21 * scale} orient="auto" overflow="visible"><path d="M0 0 34 21 0 42Z" transform={`scale(${scale})`} fill={arrow.color || color} /></marker>; })}</defs>
       {visibleArrows.map((arrow, index) => {
         const start = center(arrow.startSquare);
         const end = center(arrow.endSquare);
-        const distance = Math.hypot(end.x - start.x, end.y - start.y);
+        const knight = arrow.knight && [Math.abs(end.x - start.x), Math.abs(end.y - start.y)].sort((a, b) => a - b).join() === "100,200";
+        const bend = knight ? (Math.abs(end.y - start.y) > Math.abs(end.x - start.x)
+          ? { x: start.x, y: end.y } : { x: end.x, y: start.y }) : start;
+        const distance = Math.hypot(end.x - bend.x, end.y - bend.y);
         if (!distance) return null;
-        // The head starts at the shaft endpoint and extends to the target center.
-        // Stopping the shaft here prevents its rounded cap poking through the tip.
         const shaftEnd = {
-          x: end.x - (end.x - start.x) / distance * 34,
-          y: end.y - (end.y - start.y) / distance * 34,
+          x: end.x - (end.x - bend.x) / distance * 34 * (arrow.scale || 1),
+          y: end.y - (end.y - bend.y) / distance * 34 * (arrow.scale || 1),
         };
-        return <path key={`${arrow.startSquare}-${arrow.endSquare}-${index}`} data-arrow={`${arrow.startSquare}-${arrow.endSquare}`} d={`M${start.x} ${start.y} L${shaftEnd.x} ${shaftEnd.y}`} fill="none" stroke={color} strokeWidth="16" strokeLinecap="round" opacity={arrow === preview ? 0.5 : 0.7} markerEnd={`url(#${markerId})`} />;
+        return <path key={`${arrow.startSquare}-${arrow.endSquare}-${index}`} data-kind={arrow.kind} data-rank={arrow.rank} data-arrow={`${arrow.startSquare}-${arrow.endSquare}`} d={`M${start.x} ${start.y}${knight ? ` L${bend.x} ${bend.y}` : ""} L${shaftEnd.x} ${shaftEnd.y}`} fill="none" stroke={arrow.color || color} strokeWidth={16 * (arrow.scale || 1)} strokeLinecap="round" strokeLinejoin="round" opacity={arrow === preview ? 0.5 : 0.7} markerEnd={`url(#${markerId}-${index})`} />;
       })}
     </svg>
   );

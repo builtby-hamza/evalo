@@ -12,6 +12,7 @@ test("PGN parser accepts the supplied game and Markdown escapes, and rejects bad
   expect(() => parseGame("1. e4 e5 2. Ke8")).toThrow();
   expect(() => gameLink("http://localhost:3000/private")).toThrow();
   expect(() => gameLink("https://chess.com.evil.test/game/live/123")).toThrow();
+  expect(gameLink("https://www.chess.com/game/188054882818")).toEqual({ site: "chesscom", kind: "live", id: "188054882818" });
   expect(gameLink("https://www.chess.com/game/live/186334723716?move=0")).toMatchObject({ site: "chesscom", id: "186334723716" });
 });
 
@@ -22,7 +23,7 @@ test("pasted PGN updates players, history and board, and can be reset", async ({
   await page.getByRole("button", { name: "Analyze game", exact: true }).click();
   await expect(page.locator(".bottom-player")).toContainText("Leooopeo (419)");
   await expect(page.locator(".player-row").first()).toContainText("RyanBaLa12 (293)");
-  await expect(page.locator(".imported-game-summary")).toContainText("Result 1-0");
+  await expect(page.locator(".review-footer > span").last()).toHaveAttribute("title", /Leooopeo defeated RyanBaLa12/);
   await expect(page.locator(".move-count")).toHaveText("0 / 55");
   await page.getByRole("button", { name: "Last move", exact: true }).click();
   await expect(page.locator('[data-square="e8"] [data-piece="wR"]')).toBeVisible();
@@ -34,7 +35,7 @@ test("pasted PGN updates players, history and board, and can be reset", async ({
   await page.getByRole("button", { name: "Flip board", exact: true }).click();
   await expect(page.locator(".bottom-player")).toContainText("RyanBaLa12 (293)");
   await page.getByRole("button", { name: "Reset board", exact: true }).click();
-  await expect(page.locator(".imported-game-summary")).toHaveCount(0);
+  await expect(page.locator(".review-footer")).toHaveCount(0);
   await expect(page.locator(".move-count")).toHaveText("0 / 0");
 });
 
@@ -44,7 +45,7 @@ test("file import works, invalid imports preserve the current game", async ({ pa
   await page.getByRole("button", { name: "Upload PGN", exact: true }).click();
   await page.locator('input[type="file"]').setInputFiles("tests/fixtures/leooopeo.pgn");
   await page.getByRole("button", { name: "Analyze game", exact: true }).click();
-  await page.getByRole("button", { name: "Analyze a Game", exact: true }).click();
+  await page.getByRole("button", { name: "Import another game", exact: true }).click();
   await page.getByLabel("Game notation").fill("1. e4 e5 2. Ke8");
   await page.getByRole("button", { name: "Analyze game", exact: true }).click();
   await expect(page.locator("#file-error")).toContainText("invalid notation");
@@ -56,12 +57,12 @@ test("game link imports load returned PGN and show provider errors", async ({ pa
   await page.goto("/");
   await page.getByRole("button", { name: "Analyze a Game", exact: true }).click();
   await page.getByRole("button", { name: "Game Link", exact: true }).click();
-  await page.getByLabel("Game link", { exact: true }).fill("https://www.chess.com/game/live/186334723716?move=0");
+  await page.getByLabel("Game link", { exact: true }).fill("https://www.chess.com/game/188054882818");
   await page.getByRole("button", { name: "Analyze game", exact: true }).click();
   await expect(page.locator(".bottom-player")).toContainText("Leooopeo");
   await page.unroute("**/api/import-game");
   await page.route("**/api/import-game", (route) => route.fulfill({ status: 400, json: { error: "Provider unavailable. Paste its PGN instead." } }));
-  await page.getByRole("button", { name: "Analyze a Game", exact: true }).click();
+  await page.getByRole("button", { name: "Import another game", exact: true }).click();
   await page.getByRole("button", { name: "Game Link", exact: true }).click();
   await page.getByLabel("Game link", { exact: true }).fill("https://lichess.org/abcdefgh");
   await page.getByRole("button", { name: "Analyze game", exact: true }).click();
@@ -78,7 +79,7 @@ test("link API uses allowlisted providers and validates fetched games", async ()
     return new Response(pgn);
   };
   try {
-    for (const url of ["https://lichess.org/abcdefgh", "https://www.chess.com/game/live/186334723716"]) {
+    for (const url of ["https://lichess.org/abcdefgh", "https://www.chess.com/game/186334723716", "https://www.chess.com/game/live/186334723716"]) {
       const response = await POST(new Request("http://localhost/api/import-game", { method: "POST", body: JSON.stringify({ url }) }));
       expect(response.status).toBe(200);
       expect((await response.json()).pgn).toBe(pgn);
@@ -100,8 +101,8 @@ test("PGN starting from a custom position is preserved for the board and engine"
   await expect(page.locator('[data-square="e4"] [data-piece="wP"]')).toBeVisible();
   await expect(page.locator(".turn-indicator")).toContainText("Black to move");
   await expect(page.locator(".engine-status")).toContainText("Ready · Depth", { timeout: 15000 });
-  await expect(page.locator('[data-engine-arrow] path')).toHaveCount(2);
+  await expect(page.locator('[data-engine-arrow] path')).toHaveCount(0);
   await page.getByRole("button", { name: "Last move", exact: true }).click();
   await expect(page.locator('[data-square="f3"] [data-piece="wN"]')).toBeVisible();
-  await expect(page.locator(".move-history li").first()).toHaveText("1.e5");
+  await expect(page.locator(".move-history li").first()).toContainText("1.e5");
 });

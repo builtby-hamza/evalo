@@ -4,20 +4,21 @@ import { useRef } from "react";
 import { Icon } from "@/components/ui/icon";
 import type { useEngine } from "./use-engine";
 
-export function EngineControls({ engine }: { engine: ReturnType<typeof useEngine> }) {
+export function EngineControls({ engine, sound, reviewMode = false }: { reviewMode?: boolean; engine: ReturnType<typeof useEngine>; sound: { enabled: boolean; toggle: (value: boolean) => void } }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const name = engine.kind === "lite" ? "Stockfish 19 Lite" : "Stockfish 19";
   return (
     <section className="engine-panel" aria-label="Engine analysis">
       <div className="engine-heading">
-        <strong>{name}</strong>
+        <strong>{reviewMode ? "Game Review" : name}</strong>
         <label className="engine-switch"><input type="checkbox" checked={engine.enabled} onChange={(event) => engine.setEnabled(event.target.checked)} />Engine</label>
         <button className="icon-button" aria-label="Engine settings" title="Engine settings" onClick={() => dialog.current?.showModal()}><Icon name="settings" /></button>
       </div>
-      <p className="engine-status" role="status">{engine.status}{engine.status === "Downloading" ? ` ${engine.progress}%` : ""}{engine.evaluation && engine.evaluation.depth > 0 ? ` · Depth ${engine.evaluation.depth}` : ""}{engine.bestMove ? ` · Best ${engine.bestMove}` : ""}</p>
+      <p className="engine-status" role="status">{engine.status}{engine.status === "Downloading" ? ` ${engine.progress}%` : ""}{engine.evaluation && engine.evaluation.depth > 0 ? ` · Depth ${engine.evaluation.depth}` : ""}{!reviewMode && engine.bestMove ? ` · Best ${engine.bestMove}` : ""}</p>
       {engine.error && <p className="engine-error" role="alert">{engine.error} <button className="text-button" onClick={engine.retry}>Retry</button></p>}
       <dialog ref={dialog} className="engine-dialog" aria-labelledby="engine-settings-title" onKeyDown={(event) => event.stopPropagation()}>
         <div className="engine-heading"><h2 id="engine-settings-title">Engine settings</h2><button className="icon-button" aria-label="Close engine settings" onClick={() => dialog.current?.close()}>×</button></div>
+        <label className="sound-setting"><span>Move sounds</span><input type="checkbox" checked={sound.enabled} onChange={(event) => sound.toggle(event.target.checked)} /></label>
         <p>Analysis runs on your device. Your positions are not sent to a server.</p>
         <div className="engine-choice">
           <div><strong>Stockfish 19 Lite</strong><p>Small download · about 2 MB</p></div>

@@ -18,9 +18,6 @@
 # next.js
 /.next/
 /out/
-/img
-/AGENTS.md
-/README.md
 # production
 /build
 
@@ -43,3 +40,14 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local editor and agent settings
+.vscode/
+.idea/
+.agents/
+.codex/
+.aws/
+
+# Playwright authentication and local runs
+/playwright/.auth/
+/blob-report/

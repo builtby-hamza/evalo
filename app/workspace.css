@@ -29,9 +29,14 @@
   .board-help { padding-block: 8px; font-size: 10px; }
   .context-card {
     padding: clamp(16px, 2vmin, 28px);
-    max-height: calc(100dvh - var(--header-height) - 2 * var(--workspace-gap));
-    overflow-y: auto;
-    overscroll-behavior: contain;
   }
-  .move-history ol { max-height: clamp(220px, calc(100dvh - 420px), 900px); }
+  .context-card:has(.move-history) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - var(--header-height) - 2 * var(--workspace-gap));
+  }
+  .context-card > :not(.move-history) { flex: none; }
+  .move-history { display: flex; flex-direction: column; min-height: 8rem; }
+  .move-history > :not(ol) { flex: none; }
+  .move-history ol { min-height: 2.8rem; max-height: none; overscroll-behavior-y: contain; }
 }

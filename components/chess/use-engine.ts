@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { Chess } from "chess.js";
 import { downloadEngine, LocalEngine, type EngineKind, type Evaluation } from "@/lib/chess/engine";
 
-export function useEngine(game: Chess) {
+export function useEngine(game: Chess, finished = false) {
+  const [lineCount, setLineCount] = useState(1);
   const [kind, setKind] = useState<EngineKind>("lite");
   const [enabled, setEnabled] = useState(true);
   const [attempt, setAttempt] = useState(0);
@@ -15,9 +16,10 @@ export function useEngine(game: Chess) {
   const history = game.history({ verbose: true });
   const initialFen = history[0]?.before || game.fen();
   const moves = history.map((move) => move.from + move.to + (move.promotion || "")).join(" ");
-  const key = `${kind}:${attempt}:${initialFen}:${moves}`;
+  const key = `${kind}:${attempt}:${lineCount}:${initialFen}:${moves}`;
   const white = game.turn() === "w";
-  const over = game.isGameOver();
+  const over = finished || game.isGameOver();
+  const legalCount = game.moves().length;
 
   useEffect(() => {
     if (!enabled) return;
@@ -47,20 +49,45 @@ export function useEngine(game: Chess) {
 
   useEffect(() => {
     if (!enabled || over) { client.current?.cancel(); return; }
-    client.current?.analyze({ key, initialFen, moves, white, report: (value) => setResult({ key, value }) });
-    return () => client.current?.cancel();
-  }, [key, initialFen, moves, white, over, enabled, ready]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let pending: Evaluation | undefined;
+    const publish = () => {
+      timer = undefined;
+      if (pending) setResult({ key, value: pending });
+      pending = undefined;
+    };
+    client.current?.analyze({
+      key, initialFen, moves, white, multiPV: Math.min(lineCount, legalCount),
+      report: (value) => {
+        pending = value;
+        if (value.done) {
+          clearTimeout(timer);
+          publish();
+        } else if (!timer) {
+          timer = setTimeout(publish, 200);
+        }
+      },
+    });
+    return () => {
+      clearTimeout(timer);
+      client.current?.cancel();
+    };
+  }, [key, initialFen, moves, white, over, enabled, ready, lineCount, legalCount]);
 
   let evaluation = enabled && result?.key === key && state.status === "Ready" ? result.value : null;
-  if (enabled && over) evaluation = game.isCheckmate()
+  if (over) evaluation = null;
+  if (enabled && game.isGameOver()) evaluation = game.isCheckmate()
     ? { mate: 0, cp: white ? -10000 : 10000, depth: 0, done: true }
     : { cp: 0, depth: 0, done: true };
-  // Engine moves are validated against the displayed position before drawing.
-  const best = evaluation?.move;
-  const legal = best ? game.moves({ verbose: true }).find((move) => move.from + move.to + (move.promotion || "") === best) : undefined;
+  const suggestions = !over && evaluation ? (evaluation.lines || [evaluation]).flatMap((line) => {
+    const legal = game.moves({ verbose: true }).find((move) => move.from + move.to + (move.promotion || "") === line.move);
+    if (!legal) return [];
+    return [{ ...line, san: legal.san, startSquare: legal.from, endSquare: legal.to }];
+  }) : [];
+  const legal = suggestions[0];
   return {
-    kind, setKind, enabled, setEnabled, evaluation,
-    arrow: legal ? { startSquare: legal.from, endSquare: legal.to } : null,
+    kind, setKind, enabled, setEnabled, evaluation, lineCount, setLineCount, suggestions, suggestionCount: Math.min(lineCount, legalCount),
+    arrow: legal ? { startSquare: legal.startSquare, endSquare: legal.endSquare } : null,
     bestMove: legal?.san,
     status: !enabled ? "Off" : over ? "Game over" : state.status !== "Ready" ? state.status : evaluation?.done ? "Ready" : "Analyzing",
     progress: state.progress, error: enabled ? state.error : undefined,

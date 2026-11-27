@@ -11,6 +11,7 @@ export type ImportedGame = {
   event: string;
   date: string;
   timeControl: string;
+  termination?: string;
 };
 
 export function parseGame(text: string): ImportedGame {
@@ -29,11 +30,11 @@ export function parseGame(text: string): ImportedGame {
   const clock = clean("TimeControl").match(/^(\d+)\+(\d+)$/);
   const timeControl = clock ? `${Number(clock[1]) / 60} min + ${clock[2]} sec` : clean("TimeControl");
   return {
-    timeControl, moves, initialFen: headers.FEN || DEFAULT_POSITION,
+    termination: clean("Termination"), timeControl, moves, initialFen: headers.FEN || DEFAULT_POSITION,
     white: clean("White", "White"), black: clean("Black", "Black"),
     whiteElo: clean("WhiteElo"), blackElo: clean("BlackElo"),
     result: ["1-0", "0-1", "1/2-1/2"].includes(headers.Result) ? headers.Result : "*",
-    event: clean("Event"), date: clean("Date").replace(/\./g, "-"),
+    event: clean("Event"), date: /^\d{4}\.\d{2}\.\d{2}$/.test(clean("Date")) ? clean("Date").replace(/\./g, "-") : "",
   };
 }
 
@@ -46,8 +47,8 @@ export function gameLink(input: string): { site: "lichess" | "chesscom"; id: str
     if (match) return { site: "lichess", id: match[1] };
   }
   if (["chess.com", "www.chess.com"].includes(url.hostname)) {
-    const match = url.pathname.match(/^\/(?:analysis\/)?game\/(live|daily)\/(\d+)(?:\/analysis)?\/?$/);
-    if (match) return { site: "chesscom", kind: match[1], id: match[2] };
+    const match = url.pathname.match(/^\/(?:analysis\/)?game\/(?:(live|daily)\/)?(\d+)(?:\/(?:analysis|review))?\/?$/);
+    if (match) return { site: "chesscom", kind: match[1] || "live", id: match[2] };
   }
   throw new Error("Use a direct Chess.com or Lichess game link, not a profile or analysis-board link.");
 }

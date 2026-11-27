@@ -1,6 +1,6 @@
 export type EngineKind = "lite" | "full";
-export type Evaluation = { cp?: number; mate?: number; depth: number; move?: string; done: boolean };
-type Job = { initialFen: string; key: string; moves: string; white: boolean; report: (value: Evaluation) => void };
+export type Evaluation = { cp?: number; mate?: number; depth: number; move?: string; done: boolean; rank?: number; pv?: string[]; lines?: Evaluation[] };
+type Job = { multiPV?: number; movetime?: number; initialFen: string; key: string; moves: string; white: boolean; report: (value: Evaluation) => void };
 const root = "/engine/stockfish-19/";
 const cacheName = "evalo-stockfish-19-v19.0.1";
 
@@ -9,7 +9,7 @@ export function parseInfo(line: string, white: boolean): Evaluation | null {
   const depth = line.match(/\bdepth (\d+)/);
   if (!score || !depth || /\b(upperbound|lowerbound)\b/.test(line)) return null;
   const value = Number(score[2]) * (white ? 1 : -1);
-  return { [score[1]]: value, depth: Number(depth[1]), move: line.match(/\bpv ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1], done: false };
+  return { rank: Number(line.match(/\bmultipv (\d+)/)?.[1] || 1), pv: line.match(/\bpv (.+)$/)?.[1].trim().split(/\s+/), [score[1]]: value, depth: Number(depth[1]), move: line.match(/\bpv ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1], done: false };
 }
 
 export async function downloadEngine(kind: EngineKind, signal: AbortSignal, progress: (percent: number) => void) {
@@ -50,6 +50,7 @@ export class LocalEngine {
   private active: Job | null = null;
   private wanted: Job | null = null;
   private last: Evaluation | null = null;
+  private depths = new Map<number, Map<number, Evaluation>>();
   private ready = false;
   private timer: ReturnType<typeof setTimeout>;
   private searchTimer?: ReturnType<typeof setTimeout>;
@@ -70,14 +71,26 @@ export class LocalEngine {
         this.pump();
       } else if (data.startsWith("info ") && this.active && this.active === this.wanted) {
         const result = parseInfo(data, this.active.white);
-        if (result) { this.last = result; this.active.report(result); }
+        if (result) {
+          const lines = this.depths.get(result.depth) || new Map<number, Evaluation>();
+          lines.set(result.rank || 1, result);
+          this.depths.set(result.depth, lines);
+          if (lines.size >= (this.active.multiPV || 1)) {
+            const ranked = [...lines.values()].sort((a, b) => (a.rank || 1) - (b.rank || 1));
+            this.last = { ...ranked[0], lines: ranked };
+            this.active.report(this.last);
+            for (const depth of this.depths.keys()) if (depth < result.depth) this.depths.delete(depth);
+          }
+        }
       } else if (data.startsWith("bestmove ")) {
         clearTimeout(this.searchTimer);
-        if (this.active && this.active === this.wanted && this.last) {
-          this.active.report({ ...this.last, done: true, move: data.match(/^bestmove ([a-h][1-8][a-h][1-8][qrbn]?)/)?.[1] });
-          this.wanted = null;
-        }
+        const finished = this.active;
+        const result = this.last;
+        const current = finished && finished === this.wanted;
         this.active = null;
+        if (current) this.wanted = null;
+        if (current && result) finished.report({ ...result, done: true });
+        else if (current) { this.fail("The engine returned no evaluation. Try again."); return; }
         this.pump();
       }
     };
@@ -95,8 +108,10 @@ export class LocalEngine {
     if (!this.ready || this.active || !this.wanted) return;
     this.active = this.wanted;
     this.last = null;
+    this.depths.clear();
+    this.send(`setoption name MultiPV value ${this.active.multiPV || 1}`);
     this.send(`position fen ${this.active.initialFen}${this.active.moves ? ` moves ${this.active.moves}` : ""}`);
-    this.send("go movetime 1200");
+    this.send(`go movetime ${this.active.movetime || 1200}`);
     this.searchTimer = setTimeout(() => this.fail("Analysis timed out. Restart the engine to try again."), 15000);
   }
   dispose() {

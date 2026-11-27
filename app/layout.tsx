@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
-import "./workspace.css";
 import "./engine.css";
 
 const geistSans = Geist({
@@ -15,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Evalo | Your chess workspace",
+  title: "Evaalo | Your chess workspace",
   description: "A focused chess workspace to review games, explore positions, and learn from every move.",
 };
 

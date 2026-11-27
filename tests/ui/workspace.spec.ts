@@ -5,6 +5,34 @@ test.beforeEach(async ({ page }) => {
   await expect(page.locator('[data-square="e2"] [data-piece="wP"]')).toBeVisible();
 });
 
+test("a book move keeps the workspace actions in place", async ({ page }) => {
+  await page.goto("/");
+  const actions = page.locator(".home-actions");
+  const documentY = () => actions.evaluate(el => el.getBoundingClientRect().top + window.scrollY);
+  await expect(actions).toBeVisible();
+  const before = await documentY();
+  await page.locator('[data-square="e2"]').click();
+  await page.locator('[data-square="e4"]').click();
+  await expect(page.locator(".board-quality-badge")).toHaveAttribute("data-quality", "Book");
+  expect(Math.abs(await documentY() - before)).toBeLessThan(2);
+  await expect(actions.getByText("Coming soon")).toBeVisible();
+});
+
+test("long notation scrolls within the desktop workspace", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "The mobile board and controls are stacked.");
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const moves = ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6",
+    "e1g1", "f8e7", "f1e1", "b7b5", "a4b3", "d7d6", "c2c3", "e8g8", "h2h3", "c6b8"];
+  for (const move of moves) {
+    await page.locator(`[data-square="${move.slice(0, 2)}"]`).click();
+    await page.locator(`[data-square="${move.slice(2)}"]`).click();
+  }
+  const list = page.locator(".move-history ol");
+  await expect(list.locator('[aria-current="step"]')).toContainText("Nb8");
+  expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(1);
+});
+
 test("light theme, visible board, responsive layout, and panel switching", async ({ page }, testInfo) => {
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(230, 227, 217)");
   await expect(page.locator(".context-card")).toHaveCSS("background-color", "rgb(243, 240, 231)");

@@ -23,7 +23,7 @@ export async function POST(request: Request) {
     const link = gameLink(body.url);
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(15000)]);
     async function get(url: string, max = 1_000_000) {
-      const response = await fetch(url, { signal, redirect: "error", cache: "no-store", headers: { Accept: "application/x-chess-pgn, application/json, text/plain", "User-Agent": "Evalo/1.0 game-import" } });
+      const response = await fetch(url, { signal, redirect: "error", cache: "no-store", headers: { Accept: "application/x-chess-pgn, application/json, text/plain", "User-Agent": "Evaalo/1.0 game-import" } });
       if (!response.ok) throw new Error(response.status === 429 ? "The game provider is busy. Try again shortly or paste the PGN." : "The provider could not share this game. It may be private, unavailable, or blocking link imports. Paste its PGN instead.");
       return readLimited(response.body, max);
     }

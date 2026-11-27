@@ -17,6 +17,13 @@ import { ImportPanel } from "@/components/analysis/import-panel";
 import { evaloPieces } from "@/components/chess/pieces";
 import { BoardArrows, type BoardArrow } from "@/components/chess/board-arrows";
 import { useEngine } from "@/components/chess/use-engine";
+import { useMoveSound } from "@/components/chess/use-move-sound";
+import { endingReason, reviewAlternative } from "@/lib/chess/coach";
+import { coachColors, reviewGuidance } from "@/lib/chess/visual-coach";
+import { QualityBadge } from "@/components/chess/quality-badge";
+import { quality } from "@/lib/chess/review";
+import { ReviewCoach } from "@/components/chess/review-coach";
+import { GameSummary, useGameReview } from "@/components/chess/game-summary";
 import { EngineControls } from "@/components/chess/engine-controls";
 import { EvaluationBar } from "@/components/chess/evaluation-bar";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
@@ -58,7 +65,51 @@ export default function Home() {
     moves.slice(0, ply).forEach((move) => chess.move(move));
     return chess;
   }, [moves, ply, initialFen]);
-  const engine = useEngine(game);
+  const originalLine = !!imported && moves.length === imported.moves.length && moves.every((move, index) => move === imported.moves[index]);
+  const matchupResult = !originalLine || imported.result === "*" ? ""
+    : imported.result === "1-0" ? `${imported.white} defeated ${imported.black}`
+    : imported.result === "0-1" ? `${imported.black} defeated ${imported.white}`
+    : `${imported.white} and ${imported.black} drew`;
+  const recordedEnd = originalLine && imported.result !== "*" && ply === moves.length;
+  const finished = game.isGameOver() || recordedEnd;
+  const resultText = recordedEnd
+    ? imported.result === "1-0" ? `${imported.white} wins · 1–0` : imported.result === "0-1" ? `${imported.black} wins · 0–1` : "Draw · ½–½"
+    : game.isCheckmate() ? `${game.turn() === "w" ? "Black" : "White"} wins by checkmate` : "Draw";
+  const engine = useEngine(game, finished);
+  const sound = useMoveSound(initialFen, moves, ply);
+  const [reviewedMoves, setReviewedMoves] = useState<string[] | null>(null);
+  const review = useGameReview({ initialFen, moves, kind: engine.kind, enabled: engine.enabled, active: !!imported || finished || reviewedMoves === moves });
+  const moveReview = review.classifications[ply - 1];
+  const reviewMode = !!imported || finished || reviewedMoves === moves;
+  const selectionKey = `${review.key}:${ply}`;
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [playing, setPlaying] = useState(false);
+  const playedMove = game.history({ verbose: true }).at(-1);
+  const alternative = playedMove ? reviewAlternative(playedMove, review.points[ply - 1]) : null;
+  const preview = previewKey === selectionKey && !!alternative && engine.enabled;
+  const guidance = useMemo(() => reviewGuidance(playedMove, moveReview, review.points[ply - 1], review.points[ply], preview), [playedMove, moveReview, review.points, ply, preview]);
+  const showCoachVisuals = reviewMode && engine.enabled && mode === "home" && !selected;
+  const dangerSquares = new Set<string>(showCoachVisuals ? guidance.dangerSquares : []);
+  const displayedGame = preview && alternative ? new Chess(alternative.fen) : game;
+  useEffect(() => {
+    if (!playing) return;
+    const timer = setInterval(() => {
+      setPreviewKey(null);
+      setPly(current => Math.min(moves.length, current + 1));
+    }, 1400);
+    return () => clearInterval(timer);
+  }, [playing, moves.length]);
+  useEffect(() => { if (ply === moves.length) setPlaying(false); }, [ply, moves.length]);
+  const notationList = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const list = notationList.current;
+    const row = list?.querySelector('[aria-current="step"]')?.closest("li");
+    if (!list || !row) return;
+    const bounds = list.getBoundingClientRect();
+    const selected = row.getBoundingClientRect();
+    if (selected.bottom > bounds.bottom) list.scrollTop += selected.bottom - bounds.bottom;
+    else if (selected.top < bounds.top) list.scrollTop += selected.top - bounds.top;
+  }, [ply, moves]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -83,6 +134,8 @@ export default function Home() {
       }
       if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
       event.preventDefault();
+      setPreviewKey(null);
+      setPlaying(false);
       setPly((current) =>
         Math.max(
           0,
@@ -104,19 +157,22 @@ export default function Home() {
   }, [moves.length]);
 
   const turn = game.turn() === "w" ? "White" : "Black";
-  const status = game.isCheckmate()
+  const status = recordedEnd && !game.isGameOver() ? resultText : game.isCheckmate()
     ? `Checkmate · ${turn === "White" ? "Black" : "White"} wins`
     : game.isStalemate()
       ? "Draw by stalemate"
       : game.isDraw()
         ? "Game drawn"
         : `${turn} to move${game.isCheck() ? " · Check" : ""}`;
-  const lastMove = game.history({ verbose: true }).at(-1);
+  const lastMove = preview && alternative ? alternative.move : playedMove;
   const squareStyles: Record<string, CSSProperties> = {};
   const legalTargets = new Set<string>();
   if (lastMove) {
     for (const square of [lastMove.from, lastMove.to])
       squareStyles[square] = { backgroundColor: "#c5d67a" };
+  }
+  for (const square of dangerSquares) {
+    squareStyles[square] = { backgroundColor: "#d96860", boxShadow: "inset 0 0 0 3px #a62f28" };
   }
   if (selected) {
     squareStyles[selected] = { backgroundColor: "#d5dc80" };
@@ -139,6 +195,8 @@ export default function Home() {
   }
 
   function navigate(nextPly: number) {
+    setPreviewKey(null);
+    setPlaying(false);
     setPly(nextPly);
     setSelected(null);
     clearArrows();
@@ -270,11 +328,14 @@ export default function Home() {
   }
 
   function makeMove(from: string, to: string) {
-    if (game.isGameOver()) return false;
-    const nextGame = new Chess(game.fen());
+    if (finished || preview) return false;
+    const nextGame = new Chess(initialFen);
     try {
+      moves.slice(0, ply).forEach((san) => nextGame.move(san));
       const move = nextGame.move({ from, to, promotion: "q" });
-      setMoves([...moves.slice(0, ply), move.san]);
+      const nextMoves = [...moves.slice(0, ply), move.san];
+      setMoves(nextMoves);
+      setReviewedMoves(nextGame.isGameOver() ? nextMoves : null);
       setPly(ply + 1);
       setSelected(null);
       clearArrows();
@@ -289,7 +350,7 @@ export default function Home() {
   }
 
   function selectSquare(square: string) {
-    if (game.isGameOver()) return;
+    if (finished || preview) return;
     if (selected === square) {
       setSelected(null);
       return;
@@ -309,7 +370,7 @@ export default function Home() {
           <div className="brand">
             <KnightMark />
             <span>
-              Evalo<span className="brand-dot">.</span>
+              Evaalo<span className="brand-dot">.</span>
             </span>
           </div>
           <ThemeToggle />
@@ -336,7 +397,7 @@ export default function Home() {
               </span>
             </div>
             <div className="board-with-eval">
-              <EvaluationBar evaluation={engine.evaluation} orientation={orientation} enabled={engine.enabled} />
+              <EvaluationBar ended={finished && !preview} evaluation={preview ? review.points[ply - 1] : reviewMode ? review.points[ply] || engine.evaluation : engine.evaluation} orientation={orientation} enabled={engine.enabled} />
             <div
               className="board-frame"
               onContextMenu={(event) => event.preventDefault()}
@@ -352,7 +413,7 @@ export default function Home() {
               <Chessboard
                 options={{
                   id: "evalo-chessboard",
-                  position: game.fen(),
+                  position: displayedGame.fen(),
                   pieces: evaloPieces,
                   boardOrientation: orientation,
                   onPieceDrop,
@@ -364,7 +425,8 @@ export default function Home() {
                     )
                       setSelected(square as Square);
                   },
-                  allowDragging: !game.isGameOver(),
+                  allowDragging: !finished && !preview,
+                  draggingPieceStyle: { transition: "none" },
                   canDragPiece: ({ piece }) =>
                     piece.pieceType[0] === game.turn(),
                   allowDrawingArrows: false,
@@ -390,10 +452,11 @@ export default function Home() {
                       className="keyboard-square"
                       style={squareStyles[square]}
                       data-board-square={square}
+                      data-coach-danger={dangerSquares.has(square) || undefined}
                       data-legal-target={legalTargets.has(square) || undefined}
                       role="button"
                       tabIndex={focusedSquare === square ? 0 : -1}
-                      aria-label={`${square}${piece ? `, ${piece.pieceType[0] === "w" ? "white" : "black"} ${pieceNames[piece.pieceType[1]]}` : ", empty"}`}
+                      aria-label={`${square}${piece ? `, ${piece.pieceType[0] === "w" ? "white" : "black"} ${pieceNames[piece.pieceType[1]]}` : ", empty"}${dangerSquares.has(square) ? ", threatened with capture or check" : ""}`}
                       aria-pressed={selected === square}
                       onFocus={() => setFocusedSquare(square)}
                       onKeyDown={(event) => {
@@ -428,11 +491,14 @@ export default function Home() {
                       }}
                     >
                       {children}
+                      {moveReview && lastMove?.to === square && <QualityBadge key={ply} className="board-quality-badge" category={preview ? "Best" : moveReview.category} decorative />}
                     </div>
                   ),
                 }}
               />
-              {engine.arrow && <BoardArrows arrows={[engine.arrow]} preview={null} orientation={orientation} color="#318ce7" engine />}
+              {!reviewMode && engine.suggestions.length > 0 && <BoardArrows arrows={engine.suggestions.map((line, index) => ({ startSquare: line.startSquare, endSquare: line.endSquare, rank: index + 1, scale: engine.lineCount === 1 ? 1 : 1.5 - index * 0.23 })).reverse()} preview={null} orientation={orientation} color="#318ce7" engine />}
+              {showCoachVisuals && guidance.arrows.length > 0 && <BoardArrows arrows={guidance.arrows.map(arrow => ({ ...arrow, color: coachColors[arrow.kind] }))} preview={null} orientation={orientation} engine={preview} coach />}
+
               <BoardArrows
                 arrows={arrows}
                 preview={drawingArrow}
@@ -453,7 +519,7 @@ export default function Home() {
               </div>
               <span className="turn-indicator" role="status">
                 <span className="status-dot" />
-                {status}
+                {preview ? `Best move · ${alternative?.move.san}` : status}
               </span>
             </div>
             <div className="board-toolbar">
@@ -467,7 +533,7 @@ export default function Home() {
               >
                 <Icon name="flip" />
               </button>
-              <div className="move-navigation" aria-label="Move navigation">
+              {(!reviewMode || mode !== "home") && <div className="move-navigation" aria-label="Move navigation">
                 <button
                   className="icon-button"
                   aria-label="First move"
@@ -508,7 +574,7 @@ export default function Home() {
                 >
                   <Icon name="end" />
                 </button>
-              </div>
+              </div>}
               <button
                 className="icon-button"
                 aria-label="Reset board"
@@ -526,10 +592,14 @@ export default function Home() {
             </div>
           </section>
 
-          <aside className="context-card" aria-label="Game workspace">
-            <EngineControls engine={engine} />
-            {imported && <p className="imported-game-summary">{[imported.event, imported.date, imported.timeControl, imported.result !== "*" ? `Result ${imported.result}` : ""].filter(Boolean).join(" · ")}</p>}
-            {mode === "home" ? (
+          <aside className={`context-card ${mode === "home" && reviewMode ? "review-workspace" : ""}`} aria-label="Game workspace">
+            {mode === "home" && <div className="analysis-reader">
+              <EngineControls engine={engine} sound={sound} reviewMode={reviewMode} />
+              {reviewMode && <ReviewCoach key={selectionKey} move={playedMove} annotation={moveReview} guidance={guidance} before={review.points[ply - 1]} after={review.points[ply]} preview={preview}
+                onPreview={() => { setPlaying(false); setSelected(null); clearArrows(); setPreviewKey(preview ? null : selectionKey); }}
+                onNext={() => navigate(ply + 1)} atEnd={ply === moves.length} ending={finished ? `${resultText}. ${endingReason(game, recordedEnd ? imported?.termination : undefined)}` : undefined} enabled={engine.enabled} error={review.error} />}
+            </div>}
+            {mode === "home" && reviewMode ? null : mode === "home" ? (
               <div className="home-panel">
                 <div className="home-actions">
                   <button
@@ -545,14 +615,16 @@ export default function Home() {
                     <Icon name="arrow" />
                   </button>
                   <button
-                    className="action-card action-secondary"
+                    className="action-card action-secondary puzzle-option"
+                    aria-label="Solve a Puzzle"
+                    aria-describedby="puzzle-availability"
                     onClick={() => setMode("puzzle")}
                   >
                     <span className="action-icon">
                       <Icon name="puzzle" />
                     </span>
                     <span>
-                      <strong>Solve a Puzzle</strong>
+                      <strong>Solve a Puzzle</strong><small id="puzzle-availability" className="soon-note">Coming soon</small>
                     </span>
                     <Icon name="arrow" />
                   </button>
@@ -576,11 +648,14 @@ export default function Home() {
                     Analyze a Game
                   </button>
                   <button
+                    className="puzzle-option"
+                    aria-label="Solve a Puzzle"
+                    aria-describedby="puzzle-availability"
                     aria-pressed={mode === "puzzle"}
                     onClick={() => setMode("puzzle")}
                   >
                     <Icon name="puzzle" />
-                    Solve a Puzzle
+                    Solve a Puzzle <small id="puzzle-availability" className="soon-note">Coming soon</small>
                   </button>
                 </div>
                 <div hidden={mode !== "import"}>
@@ -596,7 +671,7 @@ export default function Home() {
                 )}
               </>
             )}
-            {moves.length > 0 && (
+            {mode === "home" && moves.length > 0 && (
               <section className="move-history" aria-label="Move history">
                 <div className="section-heading">
                   <h3>Moves</h3>
@@ -605,14 +680,31 @@ export default function Home() {
                 <p className="line-hint">
                   Select a move to revisit the position.
                 </p>
-                <ol>
+                <ol ref={notationList}>
                   {moveRows.map((row) => <li key={row.number}>
                     <span className="move-number">{row.number}.</span>
-                    {row.entries.map((move) => <button key={move.ply} style={{ gridColumn: move.black ? 3 : 2 }} aria-current={ply === move.ply ? "step" : undefined} onClick={() => navigate(move.ply)}>{move.san}</button>)}
+                    {row.entries.map((move) => {
+                      const annotation = review.classifications[move.ply - 1];
+                      return <button key={move.ply} style={{ gridColumn: move.black ? 3 : 2, color: annotation && annotation.category !== "Book" ? quality[annotation.category].color : undefined }} aria-current={ply === move.ply ? "step" : undefined} onClick={() => navigate(move.ply)}>
+                        {move.san}{annotation && annotation.category !== "Book" && <QualityBadge className="move-quality-badge" category={annotation.category} />}
+                      </button>;
+                    })}
                   </li>)}
                 </ol>
               </section>
             )}
+            {mode === "home" && reviewMode && <>
+              <GameSummary reason={finished ? endingReason(game, recordedEnd ? imported?.termination : undefined) : ""} initialFen={initialFen} review={review} moves={moves} enabled={engine.enabled} result={resultText} finished={finished} ply={ply} white={imported?.white || "White"} black={imported?.black || "Black"} onNavigate={navigate} />
+              <div className="review-navigation" aria-label="Move navigation">
+                <button aria-label="First move" disabled={ply === 0} onClick={() => navigate(0)}><Icon name="start" /></button>
+                <button aria-label="Previous move" disabled={ply === 0} onClick={() => navigate(ply - 1)}><Icon name="chevronLeft" /></button>
+                <button aria-label={playing ? "Pause review" : "Play review"} disabled={moves.length === 0} onClick={() => { setPreviewKey(null); if (ply === moves.length) setPly(0); setPlaying(!playing); }}><span aria-hidden="true">{playing ? "Ⅱ" : "▶"}</span></button>
+                <button aria-label="Next move" disabled={ply === moves.length} onClick={() => navigate(ply + 1)}><Icon name="chevronRight" /></button>
+                <button aria-label="Last move" disabled={ply === moves.length} onClick={() => navigate(moves.length)}><Icon name="end" /></button>
+              </div>
+              <button className="text-button import-another" onClick={() => { setPlaying(false); setMode("import"); }}><Icon name="upload" />Import another game</button>
+              <div className="review-footer"><span className="move-count">{ply} / {moves.length}</span>{imported && <span title={[imported.event, imported.date, imported.timeControl, matchupResult].filter(Boolean).join(" · ")}>{imported.white} vs {imported.black}</span>}</div>
+            </>}
           </aside>
         </div>
       </main>
