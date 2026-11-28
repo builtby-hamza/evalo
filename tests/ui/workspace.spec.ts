@@ -40,7 +40,28 @@ test("light theme, visible board, responsive layout, and panel switching", async
   await expect(page.locator('[data-square="b8"]')).toHaveCSS("background-color", "rgb(118, 150, 86)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("workspace.png"), fullPage: true });
+  const puzzle = page.getByRole("button", { name: "Solve a Puzzle", exact: true });
+  const availability = puzzle.locator('[role="tooltip"]');
+  await expect(puzzle.getByText("Coming soon", { exact: true })).toBeVisible();
+  await expect(availability).toBeHidden();
+  await puzzle.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("This feature is coming soon.");
+  const analyze = page.getByRole("button", { name: "Analyze a Game", exact: true });
+  await analyze.hover();
+  await analyze.focus();
+  await page.keyboard.press("Tab");
+  await expect(puzzle).toBeFocused();
+  await expect(availability).toBeVisible();
   await page.getByRole("button", { name: "Analyze a Game" }).click();
+  const boardFits = await page.locator(".board-card").evaluate(card => {
+    const bounds = card.getBoundingClientRect();
+    return Array.from(card.querySelectorAll(".player-row, .board-action span")).every(element => {
+      const item = element.getBoundingClientRect();
+      return item.bottom <= bounds.bottom && item.right <= bounds.right;
+    }) && (innerWidth <= 760 || bounds.bottom <= innerHeight - 8);
+  });
+  expect(boardFits).toBe(true);
+  await expect(page.getByRole("button", { name: "Flip board" })).toHaveCSS("display", "flex");
   await page.getByLabel("Game notation").fill("1. e4 e5 2. Nf3 Nc6");
   await page.getByRole("button", { name: "Game Link", exact: true }).click();
   await page.getByLabel("Game link", { exact: true }).fill("https://lichess.org/example");

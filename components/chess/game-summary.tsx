@@ -13,7 +13,7 @@ export function useGameReview({ initialFen, moves, kind, enabled, active }: {
   initialFen: string; moves: string[]; kind: EngineKind; enabled: boolean; active: boolean;
 }) {
   const key = JSON.stringify(["review-v2", initialFen, moves, kind]);
-  const [snapshot, setSnapshot] = useState<{ key: string; points: Evaluation[] }>({ key: "", points: [] });
+  const [snapshot, setSnapshot] = useState<{ key: string; points: Evaluation[]; completed: number }>({ key: "", points: [], completed: 0 });
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const points = snapshot.key === key ? snapshot.points : emptyPoints;
@@ -36,7 +36,7 @@ export function useGameReview({ initialFen, moves, kind, enabled, active }: {
     async function review() {
       setError("");
       const saved = [...(reviews.get(key) || [])];
-      setSnapshot({ key, points: saved.length === positions.length ? [...saved] : [] });
+      setSnapshot({ key, completed: saved.length, points: saved.length === positions.length ? [...saved] : [] });
       if (!active || !enabled || saved.length === positions.length) return;
       try {
         const asset = await downloadEngine(kind, abort.signal, () => {});
@@ -51,7 +51,7 @@ export function useGameReview({ initialFen, moves, kind, enabled, active }: {
             saved.push(value);
             if (reviews.size >= 8 && !reviews.has(key)) reviews.delete(reviews.keys().next().value!);
             reviews.set(key, saved);
-            if (saved.length === positions.length) setSnapshot({ key, points: [...saved] });
+            setSnapshot({ key, completed: saved.length, points: saved.length === positions.length ? [...saved] : emptyPoints });
             next();
           }
           if (position.mate || position.draw) {
@@ -73,7 +73,7 @@ export function useGameReview({ initialFen, moves, kind, enabled, active }: {
       return { ...classifyMove(move, points[index], points[index + 1]), ply: index + 1 };
     });
   }, [positions, points]);
-  return { key, points, classifications, total: positions.length, error, retry: () => setRetry((value) => value + 1) };
+  return { key, completed: snapshot.key === key ? snapshot.completed : 0, points, classifications, total: positions.length, error, retry: () => setRetry((value) => value + 1) };
 }
 
 export function GameSummary({ review, moves, enabled, result, reason, initialFen, finished, ply, white, black, onNavigate }: {
@@ -102,7 +102,14 @@ export function GameSummary({ review, moves, enabled, result, reason, initialFen
     <h2 className={finished ? "result-title" : "sr-only"}>{finished ? result : "Game review"}</h2>
     {reason && <p className="ending-reason">{reason}</p>}
 
-    <p className={points.length === total ? "review-progress sr-only" : "review-progress"} role="status">{enabled && !error && points.length !== total && <i className="review-spinner" aria-hidden="true" />}{error ? "Review interrupted" : points.length === total ? "Review complete" : !enabled ? "Enable the engine to build the graph" : "Building evaluation graph…"}</p>
+    <p className={points.length === total ? "review-progress sr-only" : "review-progress"} role="status">{enabled && !error && points.length !== total && <svg className="review-spinner" viewBox="0 0 24 24" aria-hidden="true">
+      <g fill="none" strokeWidth="3">
+        <circle cx="12" cy="12" r="9" stroke="var(--border)" />
+        <path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" strokeLinecap="round">
+          <animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.9s" repeatCount="indefinite" />
+        </path>
+      </g>
+    </svg>}{error ? "Review interrupted" : points.length === total ? "Review complete" : !enabled ? "Enable the engine to build the graph" : `Building evaluation graph… ${review.completed}/${total}`}</p>
     {points.length === total && <>
     <div className="graph-container">
     <svg preserveAspectRatio="none" viewBox="0 0 360 150" className="evaluation-graph" role="img" aria-label="Game evaluation graph. Above the center favors White; below favors Black."

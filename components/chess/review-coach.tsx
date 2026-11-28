@@ -55,7 +55,7 @@ export function ReviewCoach({ move, annotation, before, after, preview, onPrevie
       </div>
     </div>
     <div className="coach-visual-key" aria-label="Board guide">
-      <span className="guide-threat">Red: threat</span><span className="guide-move">Green: move</span><span className="guide-idea">Blue: idea</span>
+      <span className="guide-threat">Red: threat</span><span className="guide-move">Green: move</span><span className="guide-target">Outline: target</span>
       <span className="sr-only">Red squares mark pieces threatened with capture or a king in check. A threat does not mean the piece is definitely lost.</span>
     </div>
     <div className="review-actions">

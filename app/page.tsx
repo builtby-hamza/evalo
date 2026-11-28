@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import {
+  Fragment,
   useEffect,
   useMemo,
   useRef,
@@ -37,6 +38,8 @@ const Chessboard = dynamic(
 );
 
 type Mode = "home" | "import" | "puzzle";
+type Variation = { forkPly: number; moves: string[] };
+const emptyMoves: string[] = [];
 const pieceNames: Record<string, string> = {
   P: "pawn",
   R: "rook",
@@ -50,7 +53,12 @@ export default function Home() {
   const [mode, setMode] = useState<Mode>("home");
   const [imported, setImported] = useState<ImportedGame | null>(null);
   const [initialFen, setInitialFen] = useState(DEFAULT_POSITION);
-  const [moves, setMoves] = useState<string[]>([]);
+  const [localMoves, setLocalMoves] = useState<string[]>([]);
+  const [variations, setVariations] = useState<Variation[]>([]);
+  const [activeVariation, setActiveVariation] = useState<number | null>(null);
+  const variation = activeVariation === null ? null : variations[activeVariation];
+  const mainMoves = imported?.moves ?? localMoves;
+  const moves = variation?.moves ?? mainMoves;
   const [ply, setPly] = useState(0);
   const [orientation, setOrientation] = useState<"white" | "black">("white");
   const [selected, setSelected] = useState<Square | null>(null);
@@ -65,12 +73,11 @@ export default function Home() {
     moves.slice(0, ply).forEach((move) => chess.move(move));
     return chess;
   }, [moves, ply, initialFen]);
-  const originalLine = !!imported && moves.length === imported.moves.length && moves.every((move, index) => move === imported.moves[index]);
-  const matchupResult = !originalLine || imported.result === "*" ? ""
+  const matchupResult = !imported || imported.result === "*" ? ""
     : imported.result === "1-0" ? `${imported.white} defeated ${imported.black}`
     : imported.result === "0-1" ? `${imported.black} defeated ${imported.white}`
     : `${imported.white} and ${imported.black} drew`;
-  const recordedEnd = originalLine && imported.result !== "*" && ply === moves.length;
+  const recordedEnd = !!imported && !variation && imported.result !== "*" && ply === mainMoves.length;
   const finished = game.isGameOver() || recordedEnd;
   const resultText = recordedEnd
     ? imported.result === "1-0" ? `${imported.white} wins · 1–0` : imported.result === "0-1" ? `${imported.black} wins · 0–1` : "Draw · ½–½"
@@ -78,7 +85,9 @@ export default function Home() {
   const engine = useEngine(game, finished);
   const sound = useMoveSound(initialFen, moves, ply);
   const [reviewedMoves, setReviewedMoves] = useState<string[] | null>(null);
-  const review = useGameReview({ initialFen, moves, kind: engine.kind, enabled: engine.enabled, active: !!imported || finished || reviewedMoves === moves });
+  const mainReview = useGameReview({ initialFen, moves: mainMoves, kind: engine.kind, enabled: engine.enabled, active: !!imported || finished || reviewedMoves === mainMoves });
+  const variationReview = useGameReview({ initialFen, moves: variation?.moves ?? emptyMoves, kind: engine.kind, enabled: engine.enabled, active: !!variation });
+  const review = variation ? variationReview : mainReview;
   const moveReview = review.classifications[ply - 1];
   const reviewMode = !!imported || finished || reviewedMoves === moves;
   const selectionKey = `${review.key}:${ply}`;
@@ -172,7 +181,7 @@ export default function Home() {
       squareStyles[square] = { backgroundColor: "#c5d67a" };
   }
   for (const square of dangerSquares) {
-    squareStyles[square] = { backgroundColor: "#d96860", boxShadow: "inset 0 0 0 3px #a62f28" };
+    squareStyles[square] = { ...squareStyles[square], boxShadow: "inset 0 0 0 3px #b74339" };
   }
   if (selected) {
     squareStyles[selected] = { backgroundColor: "#d5dc80" };
@@ -200,6 +209,11 @@ export default function Home() {
     setPly(nextPly);
     setSelected(null);
     clearArrows();
+  }
+
+  function navigateMain(nextPly: number) {
+    setActiveVariation(null);
+    navigate(nextPly);
   }
 
   function clearArrows() {
@@ -307,24 +321,54 @@ export default function Home() {
   function importGame(next: ImportedGame) {
     setImported(next);
     setInitialFen(next.initialFen);
-    setMoves(next.moves);
-    setPly(0);
-    setSelected(null);
-    clearArrows();
+    setVariations([]);
+    setActiveVariation(null);
+    navigate(0);
     setOrientation("white");
     setMode("home");
   }
 
   const moveOffset = (Number(initialFen.split(" ")[5]) - 1) * 2 + (initialFen.split(" ")[1] === "b" ? 1 : 0);
   const moveRows: { number: number; entries: { san: string; ply: number; black: boolean }[] }[] = [];
-  moves.forEach((san, index) => {
+  mainMoves.forEach((san, index) => {
     const number = Math.floor((moveOffset + index) / 2) + 1;
     if (moveRows.at(-1)?.number !== number) moveRows.push({ number, entries: [] });
     moveRows.at(-1)!.entries.push({ san, ply: index + 1, black: (moveOffset + index) % 2 === 1 });
   });
 
   function player(color: "white" | "black") {
-    return imported ? `${imported[color]}${imported[`${color}Elo`] ? ` (${imported[`${color}Elo`]})` : ""}` : `${color === "white" ? "White" : "Black"} pieces`;
+    const side = color === "white" ? "White" : "Black";
+    return <>
+      <span className={`player-avatar player-${color}`} aria-hidden="true">
+        {imported ? Array.from(imported[color]).slice(0, 2).join("").toUpperCase() : <KnightMark />}
+      </span>
+      <div className="player-identity">
+        <strong>{imported ? `${imported[color]}${imported[`${color}Elo`] ? ` (${imported[`${color}Elo`]})` : ""}` : side}</strong>
+        {imported && <small className="player-color-label">{side}</small>}
+      </div>
+    </>;
+  }
+
+  function renderVariations(forkPly: number) {
+    return variations.map((branch, index) => branch.forkPly === forkPly && (
+      <li key={index} className="variation-row">
+        <div className="variation-line" role="group" aria-label="Explored variation">
+          {branch.moves.slice(forkPly).map((san, offset) => {
+            const movePly = forkPly + offset + 1;
+            const halfMove = moveOffset + movePly - 1;
+            const number = Math.floor(halfMove / 2) + 1;
+            const notation = `${number}${halfMove % 2 ? "…" : "."} ${san}`;
+            return <button key={movePly}
+              aria-label={notation}
+              title={notation}
+              aria-current={activeVariation === index && ply === movePly ? "step" : undefined}
+              onClick={() => { setActiveVariation(index); navigate(movePly); }}>
+              {san}
+            </button>;
+          })}
+        </div>
+      </li>
+    ));
   }
 
   function makeMove(from: string, to: string) {
@@ -333,12 +377,39 @@ export default function Home() {
     try {
       moves.slice(0, ply).forEach((san) => nextGame.move(san));
       const move = nextGame.move({ from, to, promotion: "q" });
-      const nextMoves = [...moves.slice(0, ply), move.san];
-      setMoves(nextMoves);
-      setReviewedMoves(nextGame.isGameOver() ? nextMoves : null);
-      setPly(ply + 1);
-      setSelected(null);
-      clearArrows();
+      if (imported) {
+        const onSharedPrefix = !variation || ply <= variation.forkPly;
+        if (onSharedPrefix && move.san === mainMoves[ply]) {
+          navigateMain(ply + 1);
+          return true;
+        }
+        if (!variation || moves[ply] !== move.san) {
+          const existing = variations.findIndex(branch =>
+            branch.forkPly <= ply &&
+            branch.moves[ply] === move.san &&
+            moves.slice(0, ply).every((san, index) => branch.moves[index] === san)
+          );
+          if (existing >= 0) {
+            setActiveVariation(existing);
+          } else {
+            const nextVariation = {
+              forkPly: Math.min(variation?.forkPly ?? ply, ply),
+              moves: [...moves.slice(0, ply), move.san],
+            };
+            if (variation && activeVariation !== null && ply === moves.length) {
+              setVariations(current => current.map((branch, index) => index === activeVariation ? nextVariation : branch));
+            } else {
+              setVariations(current => [...current, nextVariation]);
+              setActiveVariation(variations.length);
+            }
+          }
+        }
+      } else {
+        const nextMoves = moves[ply] === move.san ? moves : [...moves.slice(0, ply), move.san];
+        setLocalMoves(nextMoves);
+        setReviewedMoves(nextGame.isGameOver() ? nextMoves : null);
+      }
+      navigate(ply + 1);
       return true;
     } catch {
       return false;
@@ -382,19 +453,7 @@ export default function Home() {
         <div className="workspace-grid">
           <section className="board-card" aria-label="Interactive chessboard">
             <div className="player-row">
-              <span
-                className={`player-avatar ${orientation === "white" ? "player-black" : "player-white"}`}
-              >
-                <Icon name="user" />
-              </span>
-              <div>
-                <strong>
-                  {player(orientation === "white" ? "black" : "white")}
-                </strong>
-              </div>
-              <span className="player-color-label">
-                {orientation === "white" ? "BLACK" : "WHITE"}
-              </span>
+              {player(orientation === "white" ? "black" : "white")}
             </div>
             <div className="board-with-eval">
               <EvaluationBar ended={finished && !preview} evaluation={preview ? review.points[ply - 1] : reviewMode ? review.points[ply] || engine.evaluation : engine.evaluation} orientation={orientation} enabled={engine.enabled} />
@@ -497,7 +556,7 @@ export default function Home() {
                 }}
               />
               {!reviewMode && engine.suggestions.length > 0 && <BoardArrows arrows={engine.suggestions.map((line, index) => ({ startSquare: line.startSquare, endSquare: line.endSquare, rank: index + 1, scale: engine.lineCount === 1 ? 1 : 1.5 - index * 0.23 })).reverse()} preview={null} orientation={orientation} color="#318ce7" engine />}
-              {showCoachVisuals && guidance.arrows.length > 0 && <BoardArrows arrows={guidance.arrows.map(arrow => ({ ...arrow, color: coachColors[arrow.kind] }))} preview={null} orientation={orientation} engine={preview} coach />}
+              {showCoachVisuals && guidance.arrows.length > 0 && <BoardArrows arrows={guidance.arrows.slice(0, 1).map(arrow => ({ ...arrow, scale: 0.6, color: coachColors[arrow.kind] }))} preview={null} orientation={orientation} engine={preview} coach />}
 
               <BoardArrows
                 arrows={arrows}
@@ -507,16 +566,7 @@ export default function Home() {
             </div>
             </div>
             <div className="player-row bottom-player">
-              <span
-                className={`player-avatar ${orientation === "white" ? "player-white" : "player-black"}`}
-              >
-                <Icon name="user" />
-              </span>
-              <div>
-                <strong>
-                  {player(orientation === "white" ? "white" : "black")}
-                </strong>
-              </div>
+              {player(orientation)}
               <span className="turn-indicator" role="status">
                 <span className="status-dot" />
                 {preview ? `Best move · ${alternative?.move.san}` : status}
@@ -524,7 +574,7 @@ export default function Home() {
             </div>
             <div className="board-toolbar">
               <button
-                className="icon-button"
+                className="icon-button board-action"
                 aria-label="Flip board"
                 title="Flip board"
                 onClick={() =>
@@ -532,6 +582,7 @@ export default function Home() {
                 }
               >
                 <Icon name="flip" />
+                <span>Flip board</span>
               </button>
               {(!reviewMode || mode !== "home") && <div className="move-navigation" aria-label="Move navigation">
                 <button
@@ -576,18 +627,20 @@ export default function Home() {
                 </button>
               </div>}
               <button
-                className="icon-button"
+                className="icon-button board-action"
                 aria-label="Reset board"
                 title="Reset board"
-                disabled={moves.length === 0}
+                disabled={moves.length === 0 && !imported}
                 onClick={() => {
                   setImported(null);
                   setInitialFen(DEFAULT_POSITION);
-                  setMoves([]);
-                  navigate(0);
+                  setLocalMoves([]);
+                  setVariations([]);
+                  navigateMain(0);
                 }}
               >
                 <Icon name="reset" />
+                <span>Reset</span>
               </button>
             </div>
           </section>
@@ -624,9 +677,10 @@ export default function Home() {
                       <Icon name="puzzle" />
                     </span>
                     <span>
-                      <strong>Solve a Puzzle</strong><small id="puzzle-availability" className="soon-note">Coming soon</small>
+                      <strong>Solve a Puzzle</strong>
                     </span>
                     <Icon name="arrow" />
+                    <PuzzleAvailability />
                   </button>
                 </div>
               </div>
@@ -655,7 +709,8 @@ export default function Home() {
                     onClick={() => setMode("puzzle")}
                   >
                     <Icon name="puzzle" />
-                    Solve a Puzzle <small id="puzzle-availability" className="soon-note">Coming soon</small>
+                    Solve a Puzzle
+                    <PuzzleAvailability />
                   </button>
                 </div>
                 <div hidden={mode !== "import"}>
@@ -671,30 +726,33 @@ export default function Home() {
                 )}
               </>
             )}
-            {mode === "home" && moves.length > 0 && (
+            {mode === "home" && (mainMoves.length > 0 || variations.length > 0) && (
               <section className="move-history" aria-label="Move history">
                 <div className="section-heading">
                   <h3>Moves</h3>
-                  <span>{moves.length} half-moves</span>
+                  {variation && <button className="text-button" onClick={() => navigateMain(variation.forkPly)}>Return to original game</button>}
+                  <span>{mainMoves.length} half-moves</span>
                 </div>
                 <p className="line-hint">
                   Select a move to revisit the position.
                 </p>
                 <ol ref={notationList}>
-                  {moveRows.map((row) => <li key={row.number}>
+                  {renderVariations(0)}
+                  {moveRows.map((row) => <Fragment key={row.entries[0].ply}><li>
                     <span className="move-number">{row.number}.</span>
                     {row.entries.map((move) => {
-                      const annotation = review.classifications[move.ply - 1];
-                      return <button key={move.ply} style={{ gridColumn: move.black ? 3 : 2, color: annotation && annotation.category !== "Book" ? quality[annotation.category].color : undefined }} aria-current={ply === move.ply ? "step" : undefined} onClick={() => navigate(move.ply)}>
+                      const annotation = mainReview.classifications[move.ply - 1];
+                      return <button key={move.ply} style={{ gridColumn: move.black ? 3 : 2, color: annotation && annotation.category !== "Book" ? quality[annotation.category].color : undefined }} aria-current={ply === move.ply && (!variation || ply <= variation.forkPly) ? "step" : undefined} onClick={() => navigateMain(move.ply)}>
                         {move.san}{annotation && annotation.category !== "Book" && <QualityBadge className="move-quality-badge" category={annotation.category} />}
                       </button>;
                     })}
-                  </li>)}
+                  </li>{row.entries.map(move => renderVariations(move.ply))}</Fragment>)}
                 </ol>
               </section>
             )}
             {mode === "home" && reviewMode && <>
-              <GameSummary reason={finished ? endingReason(game, recordedEnd ? imported?.termination : undefined) : ""} initialFen={initialFen} review={review} moves={moves} enabled={engine.enabled} result={resultText} finished={finished} ply={ply} white={imported?.white || "White"} black={imported?.black || "Black"} onNavigate={navigate} />
+              {variation && variationReview.error && <button className="text-button" onClick={variationReview.retry}>Retry variation review</button>}
+              <GameSummary reason={!variation && finished ? endingReason(game, recordedEnd ? imported?.termination : undefined) : ""} initialFen={initialFen} review={mainReview} moves={mainMoves} enabled={engine.enabled} result={resultText} finished={!variation && finished} ply={variation ? Math.min(ply, variation.forkPly) : ply} white={imported?.white || "White"} black={imported?.black || "Black"} onNavigate={navigateMain} />
               <div className="review-navigation" aria-label="Move navigation">
                 <button aria-label="First move" disabled={ply === 0} onClick={() => navigate(0)}><Icon name="start" /></button>
                 <button aria-label="Previous move" disabled={ply === 0} onClick={() => navigate(ply - 1)}><Icon name="chevronLeft" /></button>
@@ -710,4 +768,11 @@ export default function Home() {
       </main>
     </>
   );
+}
+
+function PuzzleAvailability() {
+  return <>
+    <span className="soon-bookmark" aria-hidden="true">Coming soon</span>
+    <span className="soon-tooltip" id="puzzle-availability" role="tooltip">This feature is coming soon.</span>
+  </>;
 }

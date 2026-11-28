@@ -5,6 +5,59 @@ import { POST } from "../../app/api/import-game/route";
 
 const pgn = readFileSync("tests/fixtures/leooopeo.pgn", "utf8");
 
+test("link review animates while loading and restores the recorded continuation after exploring", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.route("**/api/import-game", route => route.fulfill({ json: { pgn: "1. e4 e5 2. Nf3 Nc6 *" } }));
+  await page.goto("/");
+  await page.getByRole("button", { name: "Analyze a Game", exact: true }).click();
+  await page.getByRole("button", { name: "Game Link", exact: true }).click();
+  await page.getByLabel("Game link", { exact: true }).fill("https://www.chess.com/game/188054882818");
+  await page.getByRole("button", { name: "Analyze game", exact: true }).click();
+  const arc = page.locator(".review-spinner path");
+  await expect(arc).toBeVisible();
+  expect(await arc.evaluate(async node => {
+    const angle = () => (node as SVGPathElement).transform.animVal.getItem(0).angle;
+    const before = angle();
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return angle() !== before;
+  })).toBe(true);
+  const play = async (from: string, to: string) => {
+    await page.locator(`[data-board-square="${from}"]`).click();
+    await page.locator(`[data-board-square="${to}"]`).click();
+  };
+  await play("e2", "e4");
+  await expect(page.locator(".move-count")).toHaveText("1 / 4");
+  const graph = page.locator(".evaluation-graph");
+  await expect(graph).toBeVisible();
+  await play("c7", "c5");
+  await play("g1", "f3");
+  const history = page.getByRole("region", { name: "Move history" });
+  const variation = history.getByRole("group", { name: "Explored variation" });
+  const mainRows = history.locator("ol > li").filter({ has: page.locator(".move-number") });
+  await expect(mainRows.locator(".move-number")).toHaveText(["1.", "2."]);
+  await expect(mainRows.first()).toContainText(/e4.*e5/);
+  await expect(variation.getByRole("button")).toHaveText(["c5", "Nf3"]);
+  await expect(variation).toHaveCSS("display", "flex");
+  expect(await variation.getByRole("button").evaluateAll(buttons =>
+    buttons.every(button => button.getBoundingClientRect().top === buttons[0].getBoundingClientRect().top)
+  )).toBe(true);
+  await expect(history).toContainText("4 half-moves");
+  await expect(history.getByRole("button", { name: /^Nc6/ })).toBeVisible();
+  await expect(graph).toBeVisible();
+  await expect(page.locator(".move-count")).toHaveText("3 / 3");
+  await page.getByRole("button", { name: "Return to original game" }).click();
+  await expect(page.locator(".move-count")).toHaveText("1 / 4");
+  await page.getByRole("button", { name: "Next move", exact: true }).click();
+  await expect(page.locator('[data-square="e5"] [data-piece="bP"]')).toBeVisible();
+  await expect(page.locator('[data-square="c7"] [data-piece="bP"]')).toBeVisible();
+  await variation.getByRole("button", { name: /Nf3/ }).click();
+  await expect(page.locator('[data-square="c5"] [data-piece="bP"]')).toBeVisible();
+  await history.getByRole("button", { name: /^Nc6/ }).click();
+  await expect(page.locator(".move-count")).toHaveText("4 / 4");
+  await expect(page.locator('[data-square="c6"] [data-piece="bN"]')).toBeVisible();
+  await expect(variation).toBeVisible();
+});
+
 test("PGN parser accepts the supplied game and Markdown escapes, and rejects bad input", () => {
   expect(parseGame(pgn)).toMatchObject({ white: "Leooopeo", black: "RyanBaLa12", whiteElo: "419", blackElo: "293", result: "1-0", timeControl: "15 min + 10 sec" });
   expect(parseGame(pgn).moves).toHaveLength(55);
